@@ -11,13 +11,16 @@ test("server JavaScript parses", () => {
 });
 
 test("browser JavaScript parses", () => {
-  const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/gi)];
-  assert.equal(scripts.length, 1, "expected one inline application script");
-  assert.doesNotThrow(() => new vm.Script(scripts[0][1], { filename: "Index.html script" }));
+  const start = html.indexOf("<script>");
+  const end = html.indexOf("</script>", start);
+  assert.ok(start >= 0 && end > start, "expected an inline application script");
+  assert.equal(html.indexOf("<script>", start + 1), -1, "expected one inline application script");
+  const source = html.slice(start + 8, end);
+  assert.doesNotThrow(() => new vm.Script(source, { filename: "Index.html script" }));
 });
 
 test("local reply handler has one implementation", () => {
-  assert.equal((server.match(/function getLocalReply\\(/g) || []).length, 1);
+  assert.equal(server.split("function getLocalReply(").length - 1, 1);
 });
 
 test("local replies are checked before requiring the Gemini API key", () => {
@@ -27,18 +30,18 @@ test("local replies are checked before requiring the Gemini API key", () => {
 });
 
 test("chat history is validated and bounded", () => {
-  assert.match(server, /history\\.length > 20/);
-  assert.match(server, /item\\.text\\.length <= 4000/);
-  assert.match(server, /const contents = history\\.map/);
+  assert.ok(server.includes("history.length > 20"));
+  assert.ok(server.includes("item.text.length <= 4000"));
+  assert.ok(server.includes("const contents = history.map"));
 });
 
 test("session and rate-limit stores have cleanup and caps", () => {
-  assert.match(server, /setInterval\\(cleanupStores, CLEANUP_INTERVAL_MS\\)/);
-  assert.match(server, /MAX_TRACKED_ENTRIES = 10000/);
+  assert.ok(server.includes("setInterval(cleanupStores, CLEANUP_INTERVAL_MS)"));
+  assert.ok(server.includes("MAX_TRACKED_ENTRIES = 10000"));
 });
 
 test("frontend keeps recent conversation and exposes busy state", () => {
-  assert.match(html, /history: conversation\\.slice\\(-20\\)/);
-  assert.match(html, /sendButton\\.disabled = value/);
-  assert.match(html, /finally \\{/);
+  assert.ok(html.includes("history: conversation.slice(-20)"));
+  assert.ok(html.includes("sendButton.disabled = value"));
+  assert.ok(html.includes("finally {"));
 });
