@@ -114,7 +114,7 @@ function getLocalReply(message) {
   return null;
 }
 
-async function askGemini(message) {
+async function askGemini(contents) {
   let lastError;
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -127,14 +127,7 @@ async function askGemini(message) {
             "Content-Type": "application/json",
             "x-goog-api-key": API_KEY
           },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: "user",
-                parts: [{ text: message }]
-              }
-            ]
-          }),
+          body: JSON.stringify({ contents }),
           signal: AbortSignal.timeout(30000)
         }
       );
@@ -498,6 +491,22 @@ location.replace("/");
         });
       }
 
+      const history = data.history === undefined ? [] : data.history;
+      if (!Array.isArray(history) || history.length > 20) {
+        return json(400, { error: "Chat history must contain at most 20 messages" });
+      }
+
+      const validHistory = history.every(item =>
+        item &&
+        (item.role === "user" || item.role === "model") &&
+        typeof item.text === "string" &&
+        item.text.trim().length > 0 &&
+        item.text.length <= 4000
+      );
+      if (!validHistory) {
+        return json(400, { error: "Chat history contains an invalid message" });
+      }
+
       const localReply = getLocalReply(message);
       if (localReply) {
         return json(200, { reply: localReply });
@@ -509,8 +518,14 @@ location.replace("/");
         });
       }
 
+      const contents = history.map(item => ({
+        role: item.role,
+        parts: [{ text: item.text }]
+      }));
+      contents.push({ role: "user", parts: [{ text: message.trim() }] });
+
       try {
-        const reply = await askGemini(message.trim());
+        const reply = await askGemini(contents);
 
         return json(200, { reply });
 
