@@ -29,6 +29,10 @@ test("local replies are checked before requiring the Gemini API key", () => {
   assert.ok(localReplyIndex >= 0 && apiKeyIndex > localReplyIndex);
 });
 
+test("request body limit can carry the supported chat history", () => {
+  assert.ok(server.includes("const MAX_BODY = 100 * 1024"));
+});
+
 test("chat history is validated and bounded", () => {
   assert.ok(server.includes("history.length > 20"));
   assert.ok(server.includes("item.text.length <= 4000"));
