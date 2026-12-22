@@ -1,20 +1,27 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10131b">
 <title>JARVIS V7</title>
 <style>
-body{font-family:Arial,sans-serif;background:#10131b;color:#fff;margin:0;padding:20px}
+*{box-sizing:border-box}
+body{font-family:Arial,sans-serif;background:#10131b;color:#fff;margin:0;padding:16px}
 main{max-width:600px;margin:auto}
-h1{color:#66d9ff}
-#chat{height:55vh;overflow:auto;border:1px solid #444;border-radius:12px;padding:12px}
-p{padding:10px;background:#202737;border-radius:8px;overflow-wrap:anywhere}
-input,button{font-size:16px;padding:12px;border-radius:8px;margin-top:8px}
-input{box-sizing:border-box;width:100%}
-button{background:#087fa5;color:white;border:0}
+h1{color:#66d9ff;margin-bottom:4px}
 small{color:#bbb}
+#chat{height:55vh;min-height:280px;overflow:auto;border:1px solid #444;border-radius:12px;padding:12px;margin-top:16px}
+.message{padding:11px;background:#202737;border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.4}
+.message.user{background:#17364a}
+#status{min-height:22px;color:#9bdcf2;font-size:14px;padding:4px 2px}
+input,button{font-size:16px;padding:13px;border-radius:8px;margin-top:8px}
+input{width:100%;background:#fff;color:#111;border:1px solid #777}
+.actions{display:flex;gap:8px}
+button{background:#087fa5;color:white;border:0;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+#send{flex:1}
+#mic{min-width:112px}
 </style>
 </head>
 <body>
@@ -22,31 +29,47 @@ small{color:#bbb}
 <h1>JARVIS V7</h1>
 <small>Personal assistant • Mobile edition</small>
 <div id="chat" aria-live="polite">
-<p><b>JARVIS:</b> Hello! I'm ready. This interface needs a secure backend to use real AI.</p>
+<p class="message">JARVIS: Hello! I'm ready. Ask me a question to begin.</p>
 </div>
+<div id="status" role="status" aria-live="polite"></div>
 <form id="form">
-<input id="message" placeholder="Ask JARVIS something..." autocomplete="off" required>
-<button type="submit">Send</button>
+<input id="message" placeholder="Ask JARVIS something..." autocomplete="off" maxlength="8000" required>
+<div class="actions">
+<button id="send" type="submit">Send</button>
 <button type="button" id="mic">🎙️ Speak</button>
+</div>
 </form>
 </main>
 <script>
 const form = document.getElementById('form');
 const messageInput = document.getElementById('message');
 const chat = document.getElementById('chat');
+const statusLine = document.getElementById('status');
+const sendButton = document.getElementById('send');
+const micButton = document.getElementById('mic');
+const conversation = [];
+let busy = false;
 
-function addMessage(sender, text) {
+function addMessage(sender, text, kind) {
     const item = document.createElement('p');
+    item.className = 'message' + (kind ? ' ' + kind : '');
     item.textContent = sender + ': ' + text;
     chat.appendChild(item);
     chat.scrollTop = chat.scrollHeight;
 }
 
+function setBusy(value) {
+    busy = value;
+    sendButton.disabled = value;
+    micButton.disabled = value;
+    messageInput.disabled = value;
+    sendButton.textContent = value ? 'Thinking…' : 'Send';
+    statusLine.textContent = value ? 'JARVIS is preparing a response…' : '';
+}
+
 function speak(text) {
     if (!('speechSynthesis' in window)) return;
-
     window.speechSynthesis.cancel();
-
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-IN';
     window.speechSynthesis.speak(utterance);
@@ -54,74 +77,86 @@ function speak(text) {
 
 form.addEventListener('submit', async function(event) {
     event.preventDefault();
+    if (busy) return;
 
     const message = messageInput.value.trim();
     if (!message) return;
 
-    addMessage('You', message);
+    addMessage('You', message, 'user');
     messageInput.value = '';
+    setBusy(true);
 
     try {
         const response = await fetch('/chat', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ message })
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                message,
+                history: conversation.slice(-20)
+            })
         });
 
         const data = await response.json();
+        if (!response.ok) {
+            addMessage('JARVIS', 'Service error (' + response.status + '): ' +
+                (data.error || 'Please try again later.'));
+            return;
+        }
 
-if (!response.ok) {
-    addMessage(
-        'JARVIS',
-        'AI service error (' + response.status + '): ' +
-        (data.error || 'Please try again later.')
-    );
-    return;
-}
-
-const reply = data.reply || 'I could not get a response.';
-addMessage('JARVIS', reply);
-speak(reply);                
-        
-
+        const reply = data.reply || 'I could not get a response.';
+        conversation.push({role: 'user', text: message});
+        conversation.push({role: 'model', text: reply});
+        if (conversation.length > 20) conversation.splice(0, conversation.length - 20);
+        addMessage('JARVIS', reply);
+        speak(reply);
     } catch (error) {
-        addMessage('JARVIS',
-            'I cannot connect to the server right now.');
+        addMessage('JARVIS', 'I cannot connect to the server right now.');
+    } finally {
+        setBusy(false);
+        messageInput.focus();
     }
 });
 
-const SpeechRecognition =
-    window.SpeechRecognition ||
-    window.webkitSpeechRecognition;
-
-document.getElementById('mic').addEventListener('click', function() {
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+micButton.addEventListener('click', function() {
+    if (busy) return;
     if (!SpeechRecognition) {
-        addMessage('JARVIS',
-            'Voice recognition is not supported in this browser.');
+        addMessage('JARVIS', 'Voice recognition is not supported in this browser.');
         return;
     }
 
     const recognition = new SpeechRecognition();
     recognition.lang = 'en-IN';
     recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    micButton.disabled = true;
+    statusLine.textContent = 'Listening…';
 
     recognition.onresult = function(event) {
-        messageInput.value =
-            event.results[0][0].transcript;
+        messageInput.value = event.results[0][0].transcript;
+        statusLine.textContent = '';
+        micButton.disabled = false;
         form.requestSubmit();
     };
-
     recognition.onerror = function() {
-        addMessage('JARVIS',
-            'Microphone error. Check browser permissions.');
+        addMessage('JARVIS', 'Microphone error. Check browser microphone permission.');
+        statusLine.textContent = '';
+        micButton.disabled = false;
+    };
+    recognition.onend = function() {
+        if (!busy) {
+            micButton.disabled = false;
+            if (statusLine.textContent === 'Listening…') statusLine.textContent = '';
+        }
     };
 
-    recognition.start();
+    try {
+        recognition.start();
+    } catch (error) {
+        statusLine.textContent = 'Could not start microphone. Try again.';
+        micButton.disabled = false;
+    }
 });
-
 </script>
 </body>
 </html>
-
