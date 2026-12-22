@@ -22,6 +22,43 @@ const sessions = new Map();
 const loginAttempts = new Map();
 const chatAttempts = new Map();
 
+const MAX_TRACKED_ENTRIES = 10000;
+const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+
+function cleanupStores() {
+  const now = Date.now();
+
+  for (const [token, expiry] of sessions) {
+    if (expiry <= now) {
+      sessions.delete(token);
+      chatAttempts.delete(token);
+    }
+  }
+
+  for (const [key, entry] of loginAttempts) {
+    if (now - entry.start >= 15 * 60 * 1000) {
+      loginAttempts.delete(key);
+    }
+  }
+
+  for (const [token, entry] of chatAttempts) {
+    if (!sessions.has(token) || now - entry.start >= 60 * 1000) {
+      chatAttempts.delete(token);
+    }
+  }
+
+  for (const store of [sessions, loginAttempts, chatAttempts]) {
+    while (store.size > MAX_TRACKED_ENTRIES) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey === undefined) break;
+      store.delete(oldestKey);
+    }
+  }
+}
+
+const cleanupTimer = setInterval(cleanupStores, CLEANUP_INTERVAL_MS);
+cleanupTimer.unref();
+
 // Gemini AI connection
 
 function getLocalReply(message) {
@@ -145,50 +182,6 @@ async function askGemini(message) {
   throw lastError;
 }
 
-// JARVIS LOCAL RESPONSE SYSTEM
-function getLocalReply(message) {
-  const text = message.toLowerCase().trim();
-
-  if (/^(hi|hello|hey|hi jarvis|hello jarvis)[!. ]*$/.test(text)) {
-    return "Hello! I'm JARVIS V7. I'm here and ready to help you.";
-  }
-
-  if (text.includes("how are you")) {
-    return "I'm functioning normally! Thanks for asking.";
-  }
-
-  if (text.includes("who are you")) {
-    return "I'm JARVIS V7, your personal AI assistant.";}
-  if (
-    text.includes("electric current") ||
-    text.includes("what is current") ||
-    text.includes("define current")
-  ) {
-    return "Electric current is the rate of flow of electric charge through a conductor. Its SI unit is ampere (A).";
-  }
-
-  if (text.includes("voltage")) {
-    return "Voltage is the electrical potential difference between two points. Its SI unit is volt (V).";
-  }
-
-  if (text.includes("resistance")) {
-    return "Resistance is the opposition offered by a material to the flow of electric current. Its SI unit is ohm (Ω).";
-  }
-
-  if (text.includes("ohm's law") || text.includes("ohms law")) {
-    return "Ohm's Law states that voltage equals current multiplied by resistance. V = I × R.";
-  }
-
-  if (text.includes("electrical power")) {
-    return "Electrical power is the rate at which electrical energy is transferred. Its SI unit is watt (W).";
-  }
-
-  if (text.includes("difference between ac and dc") || text.includes("ac and dc")) {
-    return "AC periodically changes direction, while DC flows in one direction.";
-  }
-
-  return null;
-}
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const route = url.pathname;
@@ -213,13 +206,15 @@ const server = http.createServer(async (req, res) => {
     return new Promise((resolve, reject) => {
       let body = "";
       let size = 0;
+      let rejected = false;
 
       req.on("data", chunk => {
-        size += chunk.length;
+        if (rejected) return;
 
+        size += chunk.length;
         if (size > MAX_BODY) {
+          rejected = true;
           reject(new Error("BODY_TOO_LARGE"));
-          req.destroy();
           return;
         }
 
@@ -227,6 +222,7 @@ const server = http.createServer(async (req, res) => {
       });
 
       req.on("end", () => {
+        if (rejected) return;
         try {
           resolve(JSON.parse(body || "{}"));
         } catch {
@@ -418,8 +414,12 @@ location.replace("/");
         return json(401, { error: "Incorrect password" });
       }
 
-      const token = crypto.randomBytes(32).toString("hex");
+      cleanupStores();
+      if (sessions.size >= MAX_TRACKED_ENTRIES) {
+        return json(503, { error: "Login capacity reached. Try again shortly." });
+      }
 
+      const token = crypto.randomBytes(32).toString("hex");
       sessions.set(token, Date.now() + SESSION_MS);
       setCookie(token);
 
@@ -488,12 +488,6 @@ location.replace("/");
         });
       }
 
-      if (!API_KEY) {
-        return json(503, {
-          error: "Gemini API is not configured"
-        });
-      }
-
       const data = await readBody();
       const message = data.message;
 
@@ -504,15 +498,19 @@ location.replace("/");
         });
       }
 
+      const localReply = getLocalReply(message);
+      if (localReply) {
+        return json(200, { reply: localReply });
+      }
+
+      if (!API_KEY) {
+        return json(503, {
+          error: "Gemini API is not configured"
+        });
+      }
+
       try {
-        
-const localReply = getLocalReply(message);
-
-if (localReply) {
-  return json(200, { reply: localReply });
-}
-
-const reply = await askGemini(message.trim());
+        const reply = await askGemini(message.trim());
 
         return json(200, { reply });
 
