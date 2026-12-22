@@ -16,7 +16,7 @@ const GEMINI_MODEL =
 const HTML_FILE = path.join(__dirname, "Index.html");
 
 const SESSION_MS = 8 * 60 * 60 * 1000;
-const MAX_BODY = 20 * 1024;
+const MAX_BODY = 100 * 1024;
 
 const sessions = new Map();
 const loginAttempts = new Map();
